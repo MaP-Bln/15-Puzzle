@@ -1,1 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>15-Puzzle with A* Solver & Swap Mode</title>
+
+<style>
+
+  :root { --bg:#0f172a; --card:#1e293b; --tile:#3b82f6; --correct:#10b981; --hint:#f59e0b; --sel:#ec4899; --text:#f8fafc; --muted:#94a3b8; --border:#334155; --danger:#ef4444; }
+
+  * { box-sizing:border-box; font-family:system-ui,-apple-system,sans-serif; -webkit-tap-highlight-color:transparent; }
+
+  body { margin:0; min-height:100vh; background:var(--bg); color:var(--text); display:flex; justify-content:center; align-items:center; padding:12px; touch-action:manipulation; }
+
+  .box { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:18px; width:100%; max-width:420px; box-shadow:0 20px 25px -5px rgba(0,0,0,.4); }
+
+  h1 { margin:0 0 4px; font-size:1.4rem; text-align:center; }
+
+  .sub { text-align:center; color:var(--muted); font-size:.82rem; margin-bottom:14px; }
+
+  .stats { display:flex; justify-content:space-between; align-items:center; background:var(--bg); padding:10px 14px; border-radius:10px; margin-bottom:14px; font-size:.85rem; border:1px solid var(--border); }
+
+  .stats strong { color:#60a5fa; }
+
+  .badge { padding:2px 8px; border-radius:999px; font-weight:700; font-size:.75rem; }
+
+  .badge.ok { background:rgba(16,185,129,.2); color:#34d399; border:1px solid rgba(16,185,129,.4); }
+
+  .badge.bad { background:rgba(239,68,68,.2); color:#f87171; border:1px solid rgba(239,68,68,.4); }
+
+  .board { display:grid; grid-template-columns:repeat(4,1fr); grid-template-rows:repeat(4,1fr); gap:8px; background:var(--bg); padding:10px; border-radius:12px; border:2px solid var(--border); width:100%; height:min(82vw,360px); margin-bottom:14px; touch-action:none; user-select:none; }
+
+  .board.swap-on { border-color:var(--sel); }
+
+  .tile { display:flex; justify-content:center; align-items:center; font-size:1.5rem; font-weight:700; border-radius:8px; background:var(--tile); color:#fff; cursor:pointer; border:none; padding:0; transition:transform .08s,background .15s; }
+
+  .tile:active:not(.empty) { transform:scale(.95); }
+
+  .tile.correct { background:var(--correct); }
+
+  .tile.hint { background:var(--hint); color:#0f172a; animation:pulse .9s infinite alternate; }
+
+  .tile.empty { background:rgba(255,255,255,.03); border:1px dashed rgba(255,255,255,.12); cursor:default; }
+
+  .board.swap-on .tile.empty { cursor:pointer; border-color:rgba(236,72,153,.4); }
+
+  .tile.sel { background:var(--sel)!important; color:#fff!important; box-shadow:0 0 0 3px #fbcfe8; transform:scale(1.04); }
+
+  @keyframes pulse { from{transform:scale(.96)} to{transform:scale(1.02)} }
+
+  .ctrls { display:grid; grid-template-columns:repeat(2,1fr); gap:8px; margin-bottom:10px; }
+
+  .btn { padding:12px 10px; border-radius:8px; border:1px solid var(--border); background:#334155; color:var(--text); font-weight:600; font-size:.88rem; cursor:pointer; }
+
+  .btn:disabled { opacity:.45; cursor:not-allowed; }
+
+  .btn-p { background:#2563eb; border-color:#3b82f6; }
+
+  .btn-a { background:#d97706; border-color:#f59e0b; }
+
+  .btn-s { background:#db2777; border-color:#f472b6; color:#fff; }
+
+  .msg { min-height:24px; text-align:center; font-size:.86rem; color:var(--muted); margin-top:6px; }
+
+  .msg.err { color:var(--danger); font-weight:600; }
+
+  .msg.ok { color:#34d399; font-weight:600; }
+
+</style>
+
+</head>
+
+<body>
+
+<div class="box">
+
+  <h1>15-Puzzle</h1>
+
+  <div class="sub">Tap or swipe tiles. Use Swap Mode to arrange any board.</div>
+
+  <div class="stats">
+
+    <span>Moves: <strong id="mc">0</strong></span>
+
+    <span>Manhattan: <strong id="md">0</strong></span>
+
+    <span id="sb" class="badge ok">Solvable</span>
+
+  </div>
+
+  <div class="board" id="bd"></div>
+
+  <div class="ctrls">
+
+    <button type="button" class="btn" id="shuf">Shuffle</button>
+
+    <button type="button" class="btn" id="swap">Swap Tiles: OFF</button>
+
+    <button type="button" class="btn btn-a" id="hint">Hint (Next Move)</button>
+
+    <button type="button" class="btn btn-p" id="solv">Auto-Solve (A*)</button>
+
+  </div>
+
+  <div class="msg" id="st">Ready to play!</div>
+
+</div>
+
+<script>
+
+(function(){
+
+  var S=4, G=[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,0], b=G.slice(), mv=0, ht=null, run=false, tmr=null, swp=false, sel=null;
+
+  var bd=document.getElementById("bd"), mc=document.getElementById("mc"), md=document.getElementById("md"), sb=document.getElementById("sb"), st=document.getElementById("st");
+
+  var bSh=document.getElementById("shuf"), bSw=document.getElementById("swap"), bHt=document.getElementById("hint"), bSv=document.getElementById("solv");
+
+  function msg(t,c){ st.textContent=t; st.className="msg"+(c?" "+c:""); }
+
+  function nbr(i){ var r=i>>2, c=i&3, a=[]; if(r>0)a.push(i-4); if(r<3)a.push(i+4); if(c>0)a.push(i-1); if(c<3)a.push(i+1); return a; }
+
+  function manh(s){ var d=0; for(var i=0;i<16;i++){ var v=s[i]; if(v){ var g=v-1; d+=Math.abs((i>>2)-(g>>2))+Math.abs((i&3)-(g&3)); } } return d; }
+
+  function solv(a){ var inv=0; for(var i=0;i<16;i++) for(var j=i+1;j<16;j++) if(a[i]&&a[j]&&a[i]>a[j]) inv++; var rb=4-(a.indexOf(0)>>2); return (rb%2===0)?(inv%2===1):(inv%2===0); }
+
+  function done(a){ a=a||b; for(var i=0;i<16;i++) if(a[i]!==G[i]) return false; return true; }
+
+  function upd(){
+
+    var ok=solv(b); sb.textContent=ok?"Solvable":"Unsolvable"; sb.className="badge "+(ok?"ok":"bad");
+
+    bSh.disabled=run; bSw.disabled=run;
+
+    if(run){ bHt.disabled=true; bSv.disabled=false; bSv.textContent="Stop Solving"; }
+
+    else if(swp){ bSw.textContent="Swap Tiles: ON"; bSw.className="btn btn-s"; bHt.disabled=true; bSv.disabled=true; bSv.textContent="Auto-Solve (A*)"; }
+
+    else{ bSw.textContent="Swap Tiles: OFF"; bSw.className="btn"; bHt.disabled=!ok; bSv.disabled=!ok; bSv.textContent="Auto-Solve (A*)"; }
+
+  }
+
+  function ren(){
+
+    bd.innerHTML=""; bd.className="board"+(swp?" swap-on":"");
+
+    for(var i=0;i<16;i++){
+
+      (function(idx){
+
+        var v=b[idx], el=document.createElement("button"); el.type="button"; el.className="tile";
+
+        if(!v){ el.classList.add("empty"); if(!swp) el.disabled=true; }
+
+        else{ el.textContent=v; if(v===idx+1) el.classList.add("correct"); if(v===ht) el.classList.add("hint"); }
+
+        if(swp && sel===idx) el.classList.add("sel");
+
+        el.onclick=function(){ tap(idx); }; bd.appendChild(el);
+
+      })(i);
+
+    }
+
+    mc.textContent=mv; md.textContent=manh(b); upd();
+
+  }
+
+  function stop(){ if(tmr){ clearInterval(tmr); tmr=null; } run=false; upd(); }
+
+  function tap(i){
+
+    if(run) return;
+
+    if(swp){
+
+      if(sel===null){ sel=i; ren(); msg("Selected "+(b[i]?"tile "+b[i]:"empty space")+". Tap a second tile."); }
+
+      else if(sel===i){ sel=null; ren(); msg("Selection cleared."); }
+
+      else{ var t=b[sel]; b[sel]=b[i]; b[i]=t; sel=null; mv=0; ht=null; ren(); msg(solv(b)?(done()?"Solved!":"Swapped! Solvable."):"Unsolvable! Swap two more tiles.",solv(b)?"ok":"err"); }
+
+      return;
+
+    }
+
+    var z=b.indexOf(0);
+
+    if(nbr(z).indexOf(i)!==-1){ b[z]=b[i]; b[i]=0; mv++; ht=null; ren(); msg(done()?"Solved in "+mv+" moves!":"Keep going...",done()?"ok":""); }
+
+  }
+
+  function shuf(n){
+
+    stop(); sel=null; b=G.slice(); var lz=-1;
+
+    for(var i=0;i<n;i++){ var z=b.indexOf(0), nb=nbr(z).filter(function(x){return x!==lz;}), p=nb[Math.floor(Math.random()*nb.length)]; b[z]=b[p]; b[p]=0; lz=z; }
+
+    mv=0; ht=null; ren(); msg(swp?"Shuffled! Tap two tiles to swap.":"Board shuffled. Your turn!");
+
+  }
+
+  function heur(s){
+
+    var d=manh(s);
+
+    for(var r=0;r<4;r++){ var mx=-1; for(var c=0;c<4;c++){ var v=s[r*4+c]; if(v&&((v-1)>>2)===r){ if(v>mx)mx=v; else d+=2; } } }
+
+    for(var c2=0;c2<4;c2++){ var mx2=-1; for(var r2=0;r2<4;r2++){ var v2=s[r2*4+c2]; if(v2&&((v2-1)&3)===c2){ if(v2>mx2)mx2=v2; else d+=2; } } }
+
+    return d;
+
+  }
+
+  function astar(st0){
+
+    var gk=G.join(","); if(st0.join(",")===gk) return [];
+
+    var q=[{s:st0,g:0,f:heur(st0),p:[]}], vis={}, exp=0; vis[st0.join(",")]=0;
+
+    while(q.length){
+
+      var bi=0; for(var k=1;k<q.length;k++) if(q[k].f<q[bi].f) bi=k;
+
+      var cur=q[bi]; q[bi]=q[q.length-1]; q.pop();
+
+      if(++exp>180000) return null;
+
+      if(cur.s.join(",")===gk) return cur.p;
+
+      var z=cur.s.indexOf(0), nb=nbr(z);
+
+      for(var i=0;i<nb.length;i++){
+
+        var ni=nb[i], ns=cur.s.slice(), mt=ns[ni]; ns[z]=mt; ns[ni]=0;
+
+        var nk=ns.join(","), ng=cur.g+1;
+
+        if(vis[nk]===undefined || ng<vis[nk]){ vis[nk]=ng; q.push({s:ns,g:ng,f:ng+heur(ns),p:cur.p.concat(mt)}); }
+
+      }
+
+    }
+
+    return null;
+
+  }
+
+  bSh.onclick=function(){ shuf(45); };
+
+  bSw.onclick=function(){ if(run)return; swp=!swp; sel=null; ht=null; ren(); msg(swp?"Swap Mode ON: Tap any two tiles.":"Swap Mode OFF."); };
+
+  bHt.onclick=function(){
+
+    if(swp||!solv(b)||done()) return;
+
+    msg("Calculating..."); setTimeout(function(){ var p=astar(b); if(!p){ msg("Too complex right now. Make a few moves first.","err"); return; } ht=p[0]; ren(); msg("Hint ("+p.length+" moves left): Move tile "+ht+"."); },20);
+
+  };
+
+  bSv.onclick=function(){
+
+    if(run){ stop(); msg("Stopped."); return; }
+
+    if(swp||!solv(b)||done()) return;
+
+    msg("Running A*..."); setTimeout(function(){
+
+      var p=astar(b); if(!p){ msg("Search limit reached. Make a few moves first.","err"); return; }
+
+      run=true; upd(); msg("Solving in "+p.length+" moves...");
+
+      var idx=0; tmr=setInterval(function(){
+
+        if(idx>=p.length){ stop(); ht=null; ren(); msg("Solved in "+mv+" total moves!","ok"); return; }
+
+        var t=p[idx++], ti=b.indexOf(t), zi=b.indexOf(0); b[zi]=t; b[ti]=0; mv++; ht=t; ren();
+
+      },220);
+
+    },20);
+
+  };
+
+  var sx=0, sy=0;
+
+  bd.addEventListener("touchstart",function(e){ if(e.touches.length===1){ sx=e.touches[0].clientX; sy=e.touches[0].clientY; } },{passive:true});
+
+  bd.addEventListener("touchend",function(e){
+
+    if(run||swp||e.changedTouches.length!==1) return;
+
+    var dx=e.changedTouches[0].clientX-sx, dy=e.changedTouches[0].clientY-sy;
+
+    if(Math.abs(dx)<25 && Math.abs(dy)<25) return;
+
+    var z=b.indexOf(0), r=z>>2, c=z&3, ti=-1;
+
+    if(Math.abs(dx)>Math.abs(dy)){ if(dx<0&&c<3)ti=z+1; else if(dx>0&&c>0)ti=z-1; }
+
+    else{ if(dy<0&&r<3)ti=z+4; else if(dy>0&&r>0)ti=z-4; }
+
+    if(ti!==-1) tap(ti);
+
+  },{passive:true});
+
+  window.onkeydown=function(e){
+
+    if(swp||run) return;
+
+    var z=b.indexOf(0), r=z>>2, c=z&3, ti=-1;
+
+    if(e.key==="ArrowUp"&&r<3)ti=z+4; else if(e.key==="ArrowDown"&&r>0)ti=z-4; else if(e.key==="ArrowLeft"&&c<3)ti=z+1; else if(e.key==="ArrowRight"&&c>0)ti=z-1;
+
+    if(ti!==-1){ e.preventDefault(); tap(ti); }
+
+  };
+
+  shuf(45);
+
+})();
+
+</script>
+
+</body>
+
+</html>
 
